@@ -1,3 +1,3 @@
-# go-auth
+# go-project
 
-Go authentication service scaffold.
+This project is for learing Go
