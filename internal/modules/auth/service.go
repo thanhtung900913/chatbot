@@ -1,4 +1,3 @@
-
 package auth
 
 import (
@@ -6,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-
-	"go-project/internal/modules/user"
 )
 
 var (
@@ -18,12 +15,12 @@ var (
 )
 
 type Service struct {
-	users *user.Service
+	repo *Repository
 }
 
-func NewService(users *user.Service) *Service {
+func NewService(repo *Repository) *Service {
 	return &Service{
-		users: users,
+		repo: repo,
 	}
 }
 
@@ -43,13 +40,12 @@ func (s *Service) Register(
 		return nil, ErrWeakPassword
 	}
 
-	existing, err := s.users.GetByEmail(ctx, email)
-
+	existing, err := s.repo.GetByEmail(ctx, email)
 	if err == nil && existing != nil {
-		return nil, user.ErrEmailExists
+		return nil, ErrEmailExists
 	}
 
-	if err != nil && !errors.Is(err, user.ErrUserNotFound) {
+	if err != nil && !errors.Is(err, ErrUserNotFound) {
 		return nil, fmt.Errorf("check existing user: %w", err)
 	}
 
@@ -58,16 +54,17 @@ func (s *Service) Register(
 		return nil, fmt.Errorf("hash password: %w", err)
 	}
 
-	u := &user.User{
+	u := &User{
 		Email:        email,
 		PasswordHash: &passwordHash,
+		IsActive:     true,
 	}
 
 	if fullName != "" {
 		u.FullName = &fullName
 	}
 
-	if err := s.users.Create(ctx, u); err != nil {
+	if err := s.repo.Create(ctx, u); err != nil {
 		return nil, fmt.Errorf("create user: %w", err)
 	}
 
@@ -86,9 +83,9 @@ func (s *Service) Login(
 		return nil, ErrInvalidCredentials
 	}
 
-	u, err := s.users.GetByEmail(ctx, email)
+	u, err := s.repo.GetByEmail(ctx, email)
 	if err != nil {
-		if errors.Is(err, user.ErrUserNotFound) {
+		if errors.Is(err, ErrUserNotFound) {
 			return nil, ErrInvalidCredentials
 		}
 
@@ -117,7 +114,7 @@ func (s *Service) Login(
 	}, nil
 }
 
-func toAuthUser(u *user.User) AuthUser {
+func toAuthUser(u *User) AuthUser {
 	return AuthUser{
 		ID:              u.ID,
 		Email:           u.Email,

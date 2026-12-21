@@ -1,12 +1,9 @@
-
 package auth
 
 import (
 	"encoding/json"
 	"errors"
 	"net/http"
-
-	"go-project/internal/modules/user"
 )
 
 type Handler struct {
@@ -32,7 +29,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	result, err := h.service.Register(r.Context(), input)
 	if err != nil {
 		switch {
-		case errors.Is(err, user.ErrEmailExists):
+		case errors.Is(err, ErrEmailExists):
 			writeJSON(w, http.StatusConflict, map[string]string{
 				"error": "email already exists",
 			})

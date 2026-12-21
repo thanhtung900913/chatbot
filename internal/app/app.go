@@ -1,10 +1,8 @@
-
 package app
 
 import (
 	"go-project/internal/infrastructure/database"
 	"go-project/internal/modules/auth"
-	"go-project/internal/modules/user"
 )
 
 type App struct {
@@ -12,10 +10,8 @@ type App struct {
 }
 
 func New(db *database.Postgres) *App {
-	userRepo := user.NewPostgresRepository(db.Pool)
-	userService := user.NewService(userRepo)
-
-	authService := auth.NewService(userService)
+	authRepo := auth.NewRepository(db.Pool)
+	authService := auth.NewService(authRepo)
 	authHandler := auth.NewHandler(authService)
 
 	return &App{
