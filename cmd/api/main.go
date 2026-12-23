@@ -14,6 +14,7 @@ import (
 	"go-project/internal/app"
 	"go-project/internal/config"
 	"go-project/internal/infrastructure/database"
+	"go-project/internal/modules/auth"
 	"go-project/internal/server"
 )
 
@@ -46,7 +47,12 @@ func run() error {
 	defer db.Close()
 
 	// Initialize application dependencies.
-	application := app.New(db)
+	tokenService := auth.NewTokenService(
+		cfg.JWTSecret,
+		cfg.AccessTokenTTL,
+		cfg.RefreshTokenTTL,
+	)
+	application := app.New(db, tokenService)
 
 	// Initialize HTTP server and routes.
 	httpServer := server.New(application, cfg.AppPort)

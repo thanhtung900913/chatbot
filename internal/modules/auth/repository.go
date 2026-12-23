@@ -4,16 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-var (
-	ErrUserNotFound = errors.New("user not found")
-	ErrEmailExists  = errors.New("email already exists")
-)
 
 type Repository struct {
 	db *pgxpool.Pool
@@ -77,10 +74,9 @@ func (r *Repository) Create(
 		INSERT INTO users (
 			email,
 			password_hash,
-			full_name,
 			is_active
 		)
-		VALUES ($1, $2, $3, $4)
+		VALUES ($1, $2, $3)
 		RETURNING
 			id,
 			created_at,
@@ -92,7 +88,6 @@ func (r *Repository) Create(
 		query,
 		u.Email,
 		u.PasswordHash,
-		u.FullName,
 		u.IsActive,
 	).Scan(
 		&u.ID,
@@ -106,6 +101,28 @@ func (r *Repository) Create(
 			return ErrEmailExists
 		}
 		return fmt.Errorf("create user: %w", err)
+	}
+
+	return nil
+}
+
+func (r *Repository) CreateRefreshSession(
+	ctx context.Context,
+	userID string,
+	tokenHash string,
+	expiresAt time.Time,
+) error {
+	query := `
+		INSERT INTO refresh_sessions (
+			user_id,
+			token_hash,
+			expires_at
+		)
+		VALUES ($1, $2, $3)
+	`
+
+	if _, err := r.db.Exec(ctx, query, userID, tokenHash, expiresAt); err != nil {
+		return fmt.Errorf("create refresh session: %w", err)
 	}
 
 	return nil
