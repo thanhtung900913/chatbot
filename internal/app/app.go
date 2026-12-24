@@ -1,30 +1,50 @@
 package app
 
 import (
-	"time"
+	"errors"
 
+	"go-project/internal/infrastructure/cache"
 	"go-project/internal/infrastructure/database"
+	"go-project/internal/middleware"
 	"go-project/internal/modules/auth"
+	"go-project/internal/modules/user"
+	"go-project/pkg/jwt"
 )
 
 type App struct {
-	AuthHandler *auth.Handler
+	AuthMiddleware *middleware.AuthMiddleware
+	AuthHandler    *auth.Handler
+	UsersHandler   *user.Handler
 }
 
-func New(db *database.Postgres, tokenServices ...*auth.TokenService) *App {
-	authRepo := auth.NewRepository(db.Pool)
-	tokenService := auth.NewTokenService(
-		"development-only-secret-change-me",
-		15*time.Minute,
-		168*time.Hour,
-	)
-	if len(tokenServices) > 0 && tokenServices[0] != nil {
-		tokenService = tokenServices[0]
+func New(
+	db *database.Postgres,
+	tokenService *jwt.TokenService,
+	tokenBlacklist *cache.TokenBlacklist,
+) (*App, error) {
+	if db == nil {
+		return nil, errors.New("database is required")
 	}
-	authService := auth.NewService(authRepo, tokenService)
+	if tokenService == nil {
+		return nil, errors.New("token service is required")
+	}
+	if tokenBlacklist == nil {
+		return nil, errors.New("token blacklist is required")
+	}
+
+	authMiddleware := middleware.NewAuthMiddleware(tokenService, tokenBlacklist)
+
+	authRepo := auth.NewRepository(db.Pool)
+	authService := auth.NewService(authRepo, tokenService, tokenBlacklist)
 	authHandler := auth.NewHandler(authService)
 
+	usersRepo := user.NewRepository(db.Pool)
+	usersService := user.NewService(usersRepo)
+	usersHandler := user.NewHandler(usersService)
+
 	return &App{
-		AuthHandler: authHandler,
-	}
+		AuthMiddleware: authMiddleware,
+		AuthHandler:    authHandler,
+		UsersHandler:   usersHandler,
+	}, nil
 }

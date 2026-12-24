@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"go-project/internal/platform/response"
 	"go-project/pkg/jwt"
 )
 
@@ -12,15 +13,22 @@ type contextKey string
 
 const userIDKey contextKey = "userID"
 
+type TokenBlacklist interface {
+	IsBlacklisted(ctx context.Context, jti string) (bool, error)
+}
+
 type AuthMiddleware struct {
 	tokenService *jwt.TokenService
+	blacklist    TokenBlacklist
 }
 
 func NewAuthMiddleware(
 	tokenService *jwt.TokenService,
+	blacklist TokenBlacklist,
 ) *AuthMiddleware {
 	return &AuthMiddleware{
 		tokenService: tokenService,
+		blacklist:    blacklist,
 	}
 }
 
@@ -32,23 +40,34 @@ func (m *AuthMiddleware) RequireAuth(
 		r *http.Request,
 	) {
 		// 1. Get Bearer token
-		scheme, token, found := strings.Cut(r.Header.Get("Authorization"), " ")
-		token = strings.TrimSpace(token)
-		if !found || !strings.EqualFold(scheme, "Bearer") || token == "" {
+		token, ok := ExtractBearerToken(r.Header.Get("Authorization"))
+		if !ok {
 			unauthorized(w)
 			return
 		}
 
 		// 2. Validate token through TokenService
-		// 3. Extract user ID
-		userID, err := m.tokenService.ValidateAccessToken(token)
+		claims, err := m.tokenService.ValidateAccessTokenClaims(token)
 		if err != nil {
 			unauthorized(w)
 			return
 		}
 
+		// 3. Reject blacklisted access tokens (fail closed if Redis is unavailable)
+		if m.blacklist != nil && claims.ID != "" {
+			revoked, err := m.blacklist.IsBlacklisted(r.Context(), claims.ID)
+			if err != nil {
+				response.Error(w, http.StatusServiceUnavailable, "authentication service unavailable")
+				return
+			}
+			if revoked {
+				unauthorized(w)
+				return
+			}
+		}
+
 		// 4. Store user ID in request context
-		ctx := context.WithValue(r.Context(), userIDKey, userID)
+		ctx := context.WithValue(r.Context(), userIDKey, claims.Subject)
 
 		// 5. Call next handler
 		next.ServeHTTP(w, r.WithContext(ctx))
@@ -58,10 +77,19 @@ func (m *AuthMiddleware) RequireAuth(
 // UserIDFromContext trả về user ID do RequireAuth lưu vào context.
 func UserIDFromContext(ctx context.Context) (string, bool) {
 	userID, ok := ctx.Value(userIDKey).(string)
-	return userID, ok
+	return userID, ok && userID != ""
+}
+
+// ExtractBearerToken extracts a Bearer token from an Authorization header value.
+func ExtractBearerToken(header string) (string, bool) {
+	parts := strings.Fields(header)
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || parts[1] == "" {
+		return "", false
+	}
+	return parts[1], true
 }
 
 func unauthorized(w http.ResponseWriter) {
 	w.Header().Set("WWW-Authenticate", "Bearer")
-	http.Error(w, "unauthorized", http.StatusUnauthorized)
+	response.Error(w, http.StatusUnauthorized, "unauthorized")
 }

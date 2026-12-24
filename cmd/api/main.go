@@ -13,9 +13,10 @@ import (
 
 	"go-project/internal/app"
 	"go-project/internal/config"
+	"go-project/internal/infrastructure/cache"
 	"go-project/internal/infrastructure/database"
-	"go-project/internal/modules/auth"
 	"go-project/internal/server"
+	"go-project/pkg/jwt"
 )
 
 func main() {
@@ -46,13 +47,30 @@ func run() error {
 	}
 	defer db.Close()
 
+	// Connect to Redis.
+	redisClient, err := cache.NewRedis(ctx, cfg.RedisURL)
+	if err != nil {
+		return fmt.Errorf("connect redis: %w", err)
+	}
+	defer func() { _ = redisClient.Close() }()
+
 	// Initialize application dependencies.
-	tokenService := auth.NewTokenService(
+	tokenService, err := jwt.NewTokenService(
 		cfg.JWTSecret,
+		cfg.JWTIssuer,
 		cfg.AccessTokenTTL,
 		cfg.RefreshTokenTTL,
 	)
-	application := app.New(db, tokenService)
+	if err != nil {
+		return fmt.Errorf("init token service: %w", err)
+	}
+
+	tokenBlacklist := cache.NewTokenBlacklist(redisClient.Client)
+
+	application, err := app.New(db, tokenService, tokenBlacklist)
+	if err != nil {
+		return fmt.Errorf("init app: %w", err)
+	}
 
 	// Initialize HTTP server and routes.
 	httpServer := server.New(application, cfg.AppPort)

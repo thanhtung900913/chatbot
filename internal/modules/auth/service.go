@@ -6,18 +6,34 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"go-project/internal/platform/password"
 	"go-project/pkg/jwt"
 )
 
-type Service struct {
-	repo *Repository
-	tokens *TokenService
+type authRepository interface {
+	GetByEmail(ctx context.Context, email string) (*User, error)
+	Create(ctx context.Context, u *User) error
+	CreateRefreshSession(ctx context.Context, userID string, tokenHash string, expiresAt time.Time) error
+	RotateRefreshSession(ctx context.Context, oldTokenHash string, newTokenHash string, newExpiresAt time.Time) (string, error)
+	RevokeRefreshSession(ctx context.Context, tokenHash string) error
 }
 
-func NewService(repo *Repository, tokens *TokenService) *Service {
+type tokenBlacklist interface {
+	Blacklist(ctx context.Context, jti string, ttl time.Duration) error
+}
+
+type Service struct {
+	repo      authRepository
+	tokens    *jwt.TokenService
+	blacklist tokenBlacklist
+}
+
+func NewService(repo authRepository, tokens *jwt.TokenService, blacklist tokenBlacklist) *Service {
 	return &Service{
-		repo: repo,
-		tokens: tokens,
+		repo:      repo,
+		tokens:    tokens,
+		blacklist: blacklist,
 	}
 }
 
@@ -26,13 +42,13 @@ func (s *Service) Register(
 	input RegisterRequest,
 ) (*AuthResult, error) {
 	email := strings.ToLower(strings.TrimSpace(input.Email))
-	password := input.Password
+	rawPassword := input.Password
 
 	if !strings.Contains(email, "@") {
 		return nil, ErrInvalidEmail
 	}
 
-	if len(password) < 8 || len(password) > 1024 {
+	if len(rawPassword) < 8 || len(rawPassword) > password.MaxPasswordLength {
 		return nil, ErrWeakPassword
 	}
 
@@ -45,7 +61,7 @@ func (s *Service) Register(
 		return nil, fmt.Errorf("check existing user: %w", err)
 	}
 
-	passwordHash, err := HashPassword(password)
+	passwordHash, err := password.HashPassword(rawPassword)
 	if err != nil {
 		return nil, fmt.Errorf("hash password: %w", err)
 	}
@@ -87,7 +103,7 @@ func (s *Service) Login(
 		return nil, ErrInvalidCredentials
 	}
 
-	passwordMatches, err := VerifyPassword(input.Password, *user.PasswordHash)
+	passwordMatches, err := password.VerifyPassword(input.Password, *user.PasswordHash)
 	if err != nil || !passwordMatches {
 		return nil, ErrInvalidCredentials
 	}
@@ -103,7 +119,7 @@ func (s *Service) Login(
 	}
 
 	refreshTokenHash := s.tokens.HashRefreshToken(refreshToken)
-	expiresAt := time.Now().Add(s.tokens.refreshTokenTTL)
+	expiresAt := time.Now().UTC().Add(s.tokens.RefreshTokenTTL())
 
 	if err := s.repo.CreateRefreshSession(
 		ctx,
@@ -118,8 +134,76 @@ func (s *Service) Login(
 		AccessToken:  accessToken,
 		RefreshToken: refreshToken,
 		TokenType:    "Bearer",
-		ExpiresIn:    int64(s.tokens.accessTokenTTL.Seconds()),
+		ExpiresIn:    int64(s.tokens.AccessTokenTTL().Seconds()),
 	}, nil
+}
+
+func (s *Service) Refresh(
+	ctx context.Context,
+	input RefreshTokenRequest,
+) (*LoginResponse, error) {
+	if strings.TrimSpace(input.RefreshToken) == "" {
+		return nil, ErrMissingRefreshToken
+	}
+
+	oldTokenHash := s.tokens.HashRefreshToken(input.RefreshToken)
+
+	newRefreshToken, err := s.tokens.GenerateRefreshToken()
+	if err != nil {
+		return nil, fmt.Errorf("generate refresh token: %w", err)
+	}
+
+	newRefreshHash := s.tokens.HashRefreshToken(newRefreshToken)
+	newExpiresAt := time.Now().UTC().Add(s.tokens.RefreshTokenTTL())
+
+	userID, err := s.repo.RotateRefreshSession(ctx, oldTokenHash, newRefreshHash, newExpiresAt)
+	if err != nil {
+		if errors.Is(err, ErrInvalidRefreshToken) || errors.Is(err, ErrInactiveUser) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("rotate refresh session: %w", err)
+	}
+
+	accessToken, err := s.tokens.GenerateAccessToken(userID)
+	if err != nil {
+		return nil, fmt.Errorf("generate access token: %w", err)
+	}
+
+	return &LoginResponse{
+		AccessToken:  accessToken,
+		RefreshToken: newRefreshToken,
+		TokenType:    "Bearer",
+		ExpiresIn:    int64(s.tokens.AccessTokenTTL().Seconds()),
+	}, nil
+}
+
+func (s *Service) Logout(
+	ctx context.Context,
+	input LogoutRequest,
+	accessToken string,
+) error {
+	if strings.TrimSpace(input.RefreshToken) == "" {
+		return ErrMissingRefreshToken
+	}
+
+	tokenHash := s.tokens.HashRefreshToken(input.RefreshToken)
+	if err := s.repo.RevokeRefreshSession(ctx, tokenHash); err != nil {
+		return fmt.Errorf("logout: %w", err)
+	}
+
+	if accessToken != "" && s.blacklist != nil {
+		claims, err := s.tokens.ValidateAccessTokenClaims(accessToken)
+		if err == nil && claims.ID != "" && claims.ExpiresAt != nil {
+			ttl := time.Until(claims.ExpiresAt.Time)
+			if ttl > 0 {
+				if err := s.blacklist.Blacklist(ctx, claims.ID, ttl); err != nil {
+					return fmt.Errorf("blacklist access token: %w", err)
+				}
+			}
+		}
+	}
+
+	return nil
 }
 
 func toAuthUser(u *User) AuthUser {

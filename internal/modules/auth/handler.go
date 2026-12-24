@@ -3,8 +3,14 @@ package auth
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+
+	"go-project/internal/middleware"
+	"go-project/internal/platform/response"
 )
+
+const maxAuthBodyBytes = 1 << 20 // 1 MiB
 
 type Handler struct {
 	service *Service
@@ -20,9 +26,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	var input RegisterRequest
 
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "invalid request body",
-		})
+		response.Error(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
 
@@ -30,32 +34,24 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrEmailExists):
-			writeJSON(w, http.StatusConflict, map[string]string{
-				"error": "email already exists",
-			})
+			response.Error(w, http.StatusConflict, err.Error())
 		case errors.Is(err, ErrInvalidEmail),
 			errors.Is(err, ErrWeakPassword):
-			writeJSON(w, http.StatusBadRequest, map[string]string{
-				"error": err.Error(),
-			})
+			response.Error(w, http.StatusBadRequest, err.Error())
 		default:
-			writeJSON(w, http.StatusInternalServerError, map[string]string{
-				"error": "internal server error",
-			})
+			response.Error(w, http.StatusInternalServerError, "internal server error")
 		}
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, result)
+	response.JSON(w, http.StatusCreated, result)
 }
 
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	var input LoginRequest
 
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "invalid request body",
-		})
+		response.Error(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
 
@@ -63,26 +59,77 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrInvalidCredentials):
-			writeJSON(w, http.StatusUnauthorized, map[string]string{
-				"error": "invalid email or password",
-			})
+			response.Error(w, http.StatusUnauthorized, err.Error())
 		case errors.Is(err, ErrInactiveUser):
-			writeJSON(w, http.StatusForbidden, map[string]string{
-				"error": "account is inactive",
-			})
+			response.Error(w, http.StatusForbidden, err.Error())
 		default:
-			writeJSON(w, http.StatusInternalServerError, map[string]string{
-				"error": "internal server error",
-			})
+			response.Error(w, http.StatusInternalServerError, "internal server error")
 		}
 		return
 	}
 
-	writeJSON(w, http.StatusOK, result)
+	response.JSON(w, http.StatusOK, result)
 }
 
-func writeJSON(w http.ResponseWriter, status int, data any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(data)
+func (h *Handler) Refresh(w http.ResponseWriter, r *http.Request) {
+	var input RefreshTokenRequest
+	if !decodeStrictJSON(w, r, &input) {
+		response.Error(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	result, err := h.service.Refresh(r.Context(), input)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrMissingRefreshToken):
+			response.Error(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, ErrInvalidRefreshToken):
+			response.Error(w, http.StatusUnauthorized, err.Error())
+		case errors.Is(err, ErrInactiveUser):
+			response.Error(w, http.StatusForbidden, err.Error())
+		default:
+			response.Error(w, http.StatusInternalServerError, "internal server error")
+		}
+		return
+	}
+
+	response.JSON(w, http.StatusOK, result)
+}
+
+func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
+	var input LogoutRequest
+	if !decodeStrictJSON(w, r, &input) {
+		response.Error(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	accessToken, _ := middleware.ExtractBearerToken(r.Header.Get("Authorization"))
+
+	if err := h.service.Logout(r.Context(), input, accessToken); err != nil {
+		switch {
+		case errors.Is(err, ErrMissingRefreshToken):
+			response.Error(w, http.StatusBadRequest, err.Error())
+		default:
+			response.Error(w, http.StatusInternalServerError, "internal server error")
+		}
+		return
+	}
+
+	response.JSON(w, http.StatusOK, map[string]string{
+		"message": "logged out",
+	})
+}
+
+func decodeStrictJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxAuthBodyBytes)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+
+	if err := decoder.Decode(dst); err != nil {
+		return false
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		return false
+	}
+	return true
 }
