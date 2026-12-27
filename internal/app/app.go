@@ -8,6 +8,7 @@ import (
 	"go-project/internal/middleware"
 	"go-project/internal/modules/auth"
 	"go-project/internal/modules/user"
+	"go-project/internal/platform/google"
 	"go-project/pkg/jwt"
 )
 
@@ -21,6 +22,7 @@ func New(
 	db *database.Postgres,
 	tokenService *jwt.TokenService,
 	tokenBlacklist *cache.TokenBlacklist,
+	googleVerifier *google.Verifier,
 ) (*App, error) {
 	if db == nil {
 		return nil, errors.New("database is required")
@@ -31,11 +33,14 @@ func New(
 	if tokenBlacklist == nil {
 		return nil, errors.New("token blacklist is required")
 	}
+	if googleVerifier == nil {
+		return nil, errors.New("google verifier is required")
+	}
 
 	authMiddleware := middleware.NewAuthMiddleware(tokenService, tokenBlacklist)
 
 	authRepo := auth.NewRepository(db.Pool)
-	authService := auth.NewService(authRepo, tokenService, tokenBlacklist)
+	authService := auth.NewService(authRepo, tokenService, tokenBlacklist, googleVerifier)
 	authHandler := auth.NewHandler(authService)
 
 	usersRepo := user.NewRepository(db.Pool)

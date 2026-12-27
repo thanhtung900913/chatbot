@@ -15,6 +15,7 @@ import (
 	"go-project/internal/config"
 	"go-project/internal/infrastructure/cache"
 	"go-project/internal/infrastructure/database"
+	"go-project/internal/platform/google"
 	"go-project/internal/server"
 	"go-project/pkg/jwt"
 )
@@ -67,7 +68,12 @@ func run() error {
 
 	tokenBlacklist := cache.NewTokenBlacklist(redisClient.Client)
 
-	application, err := app.New(db, tokenService, tokenBlacklist)
+	googleVerifier, err := google.NewVerifier(ctx, cfg.GoogleClientID)
+	if err != nil {
+		return fmt.Errorf("init google verifier: %w", err)
+	}
+
+	application, err := app.New(db, tokenService, tokenBlacklist, googleVerifier)
 	if err != nil {
 		return fmt.Errorf("init app: %w", err)
 	}

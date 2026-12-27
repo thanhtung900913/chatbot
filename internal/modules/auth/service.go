@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"go-project/internal/platform/google"
 	"go-project/internal/platform/password"
 	"go-project/pkg/jwt"
 )
@@ -17,23 +18,35 @@ type authRepository interface {
 	CreateRefreshSession(ctx context.Context, userID string, tokenHash string, expiresAt time.Time) error
 	RotateRefreshSession(ctx context.Context, oldTokenHash string, newTokenHash string, newExpiresAt time.Time) (string, error)
 	RevokeRefreshSession(ctx context.Context, tokenHash string) error
+	FindOrCreateGoogleUser(ctx context.Context, providerUserID string, email string, fullName string) (*User, error)
 }
 
 type tokenBlacklist interface {
 	Blacklist(ctx context.Context, jti string, ttl time.Duration) error
 }
 
+type googleVerifier interface {
+	VerifyIDToken(ctx context.Context, rawToken string) (*google.Identity, error)
+}
+
 type Service struct {
 	repo      authRepository
 	tokens    *jwt.TokenService
 	blacklist tokenBlacklist
+	google    googleVerifier
 }
 
-func NewService(repo authRepository, tokens *jwt.TokenService, blacklist tokenBlacklist) *Service {
+func NewService(
+	repo authRepository,
+	tokens *jwt.TokenService,
+	blacklist tokenBlacklist,
+	googleVerifier googleVerifier,
+) *Service {
 	return &Service{
 		repo:      repo,
 		tokens:    tokens,
 		blacklist: blacklist,
+		google:    googleVerifier,
 	}
 }
 
@@ -108,7 +121,59 @@ func (s *Service) Login(
 		return nil, ErrInvalidCredentials
 	}
 
-	accessToken, err := s.tokens.GenerateAccessToken(user.ID)
+	return s.issueTokenPair(ctx, user.ID)
+}
+
+func (s *Service) GoogleLogin(
+	ctx context.Context,
+	input GoogleLoginRequest,
+) (*LoginResponse, error) {
+	if strings.TrimSpace(input.IDToken) == "" {
+		return nil, ErrMissingGoogleToken
+	}
+
+	if s.google == nil {
+		return nil, fmt.Errorf("google verifier is not configured")
+	}
+
+	identity, err := s.google.VerifyIDToken(ctx, input.IDToken)
+	if err != nil {
+		switch {
+		case errors.Is(err, google.ErrEmailNotVerified):
+			return nil, ErrGoogleEmailNotVerified
+		case errors.Is(err, google.ErrInvalidIDToken):
+			return nil, ErrInvalidGoogleToken
+		default:
+			return nil, fmt.Errorf("verify google id token: %w", err)
+		}
+	}
+
+	user, err := s.repo.FindOrCreateGoogleUser(
+		ctx,
+		identity.Subject,
+		identity.Email,
+		identity.FullName,
+	)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrInactiveUser),
+			errors.Is(err, ErrGoogleIdentityConflict),
+			errors.Is(err, ErrEmailExists):
+			return nil, err
+		default:
+			return nil, fmt.Errorf("find or create google user: %w", err)
+		}
+	}
+
+	if !user.IsActive {
+		return nil, ErrInactiveUser
+	}
+
+	return s.issueTokenPair(ctx, user.ID)
+}
+
+func (s *Service) issueTokenPair(ctx context.Context, userID string) (*LoginResponse, error) {
+	accessToken, err := s.tokens.GenerateAccessToken(userID)
 	if err != nil {
 		return nil, fmt.Errorf("generate access token: %w", err)
 	}
@@ -123,7 +188,7 @@ func (s *Service) Login(
 
 	if err := s.repo.CreateRefreshSession(
 		ctx,
-		user.ID,
+		userID,
 		refreshTokenHash,
 		expiresAt,
 	); err != nil {

@@ -77,6 +77,10 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("REFRESH_TOKEN_TTL must be greater than zero")
 	}
 
+	if strings.TrimSpace(cfg.GoogleClientID) == "" {
+		return nil, fmt.Errorf("GOOGLE_CLIENT_ID is required")
+	}
+
 	return cfg, nil
 }
 

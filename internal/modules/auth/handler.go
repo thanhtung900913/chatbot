@@ -44,7 +44,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response.JSON(w, http.StatusCreated, result)
+	response.Success(w, http.StatusCreated, "registered successfully", result)
 }
 
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
@@ -68,7 +68,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response.JSON(w, http.StatusOK, result)
+	response.Success(w, http.StatusOK, "login successful", result)
 }
 
 func (h *Handler) Refresh(w http.ResponseWriter, r *http.Request) {
@@ -93,7 +93,7 @@ func (h *Handler) Refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response.JSON(w, http.StatusOK, result)
+	response.Success(w, http.StatusOK, "token refreshed", result)
 }
 
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
@@ -115,9 +115,36 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response.JSON(w, http.StatusOK, map[string]string{
-		"message": "logged out",
-	})
+	response.Success(w, http.StatusOK, "logged out", nil)
+}
+
+func (h *Handler) GoogleLogin(w http.ResponseWriter, r *http.Request) {
+	var input GoogleLoginRequest
+	if !decodeStrictJSON(w, r, &input) {
+		response.Error(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+
+	result, err := h.service.GoogleLogin(r.Context(), input)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrMissingGoogleToken):
+			response.Error(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, ErrInvalidGoogleToken):
+			response.Error(w, http.StatusUnauthorized, err.Error())
+		case errors.Is(err, ErrGoogleEmailNotVerified),
+			errors.Is(err, ErrInactiveUser):
+			response.Error(w, http.StatusForbidden, err.Error())
+		case errors.Is(err, ErrGoogleIdentityConflict),
+			errors.Is(err, ErrEmailExists):
+			response.Error(w, http.StatusConflict, err.Error())
+		default:
+			response.Error(w, http.StatusInternalServerError, "internal server error")
+		}
+		return
+	}
+
+	response.Success(w, http.StatusOK, "login successful", result)
 }
 
 func decodeStrictJSON(w http.ResponseWriter, r *http.Request, dst any) bool {

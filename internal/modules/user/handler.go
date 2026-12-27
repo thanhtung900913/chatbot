@@ -35,7 +35,7 @@ func (h *Handler) Me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response.JSON(w, http.StatusOK, result)
+	response.Success(w, http.StatusOK, "user retrieved", result)
 }
 
 func (h *Handler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
@@ -66,7 +66,7 @@ func (h *Handler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response.JSON(w, http.StatusOK, result)
+	response.Success(w, http.StatusOK, "profile updated", result)
 }
 
 func writeServiceError(w http.ResponseWriter, err error) {

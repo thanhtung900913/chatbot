@@ -20,6 +20,10 @@ type LogoutRequest struct {
 	RefreshToken string `json:"refresh_token"`
 }
 
+type GoogleLoginRequest struct {
+	IDToken string `json:"id_token"`
+}
+
 type LoginResponse struct {
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
