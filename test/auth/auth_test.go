@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"go-project/internal/modules/auth"
+	"go-project/internal/platform/google"
+	"go-project/internal/platform/response"
 	"go-project/pkg/jwt"
 )
 
@@ -21,17 +23,20 @@ type fakeSession struct {
 }
 
 type fakeAuthRepo struct {
-	users    map[string]*auth.User
-	sessions map[string]*fakeSession
+	users      map[string]*auth.User
+	identities map[string]string // google sub -> userID
+	sessions   map[string]*fakeSession
 
 	rotateErr error
 	revokeErr error
+	googleErr error
 }
 
 func newFakeAuthRepo() *fakeAuthRepo {
 	return &fakeAuthRepo{
-		users:    make(map[string]*auth.User),
-		sessions: make(map[string]*fakeSession),
+		users:      make(map[string]*auth.User),
+		identities: make(map[string]string),
+		sessions:   make(map[string]*fakeSession),
 	}
 }
 
@@ -85,6 +90,68 @@ func (f *fakeAuthRepo) RevokeRefreshSession(_ context.Context, tokenHash string)
 	return nil
 }
 
+func (f *fakeAuthRepo) FindOrCreateGoogleUser(_ context.Context, providerUserID string, email string, fullName string) (*auth.User, error) {
+	if f.googleErr != nil {
+		return nil, f.googleErr
+	}
+	if userID, ok := f.identities[providerUserID]; ok {
+		u := f.users[userID]
+		cp := *u
+		return &cp, nil
+	}
+	for _, u := range f.users {
+		if u.Email == email {
+			if !u.IsActive {
+				return nil, auth.ErrInactiveUser
+			}
+			now := time.Now().UTC()
+			if u.EmailVerifiedAt == nil {
+				u.EmailVerifiedAt = &now
+			}
+			if u.FullName == nil && fullName != "" {
+				name := fullName
+				u.FullName = &name
+			}
+			f.identities[providerUserID] = u.ID
+			cp := *u
+			return &cp, nil
+		}
+	}
+	now := time.Now().UTC()
+	var namePtr *string
+	if fullName != "" {
+		name := fullName
+		namePtr = &name
+	}
+	u := &auth.User{
+		ID:              "google-user-" + providerUserID,
+		Email:           email,
+		FullName:        namePtr,
+		IsActive:        true,
+		EmailVerifiedAt: &now,
+	}
+	f.users[u.ID] = u
+	f.identities[providerUserID] = u.ID
+	cp := *u
+	return &cp, nil
+}
+
+type fakeGoogleVerifier struct {
+	identities map[string]*google.Identity
+	err        error
+}
+
+func (f *fakeGoogleVerifier) VerifyIDToken(_ context.Context, rawToken string) (*google.Identity, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	id, ok := f.identities[rawToken]
+	if !ok {
+		return nil, google.ErrInvalidIDToken
+	}
+	return id, nil
+}
+
 type fakeBlacklist struct {
 	entries map[string]time.Duration
 	err     error
@@ -107,16 +174,36 @@ func (f *fakeBlacklist) Blacklist(_ context.Context, jti string, ttl time.Durati
 func setupAuthRouter(t *testing.T, repo *fakeAuthRepo, blacklist ...*fakeBlacklist) (*http.ServeMux, *jwt.TokenService) {
 	t.Helper()
 
+	var bl *fakeBlacklist
+	if len(blacklist) > 0 {
+		bl = blacklist[0]
+	}
+	return setupAuthRouterWithGoogle(t, repo, bl, nil)
+}
+
+func setupAuthRouterWithGoogle(
+	t *testing.T,
+	repo *fakeAuthRepo,
+	bl *fakeBlacklist,
+	gv *fakeGoogleVerifier,
+) (*http.ServeMux, *jwt.TokenService) {
+	t.Helper()
+
 	tokenSvc, err := jwt.NewTokenService("0123456789abcdef0123456789abcdef", "test-backend", 15*time.Minute, 24*time.Hour)
 	if err != nil {
 		t.Fatalf("NewTokenService failed: %v", err)
 	}
 
 	var svc *auth.Service
-	if len(blacklist) > 0 && blacklist[0] != nil {
-		svc = auth.NewService(repo, tokenSvc, blacklist[0])
-	} else {
-		svc = auth.NewService(repo, tokenSvc, nil)
+	switch {
+	case bl != nil && gv != nil:
+		svc = auth.NewService(repo, tokenSvc, bl, gv)
+	case bl != nil:
+		svc = auth.NewService(repo, tokenSvc, bl, nil)
+	case gv != nil:
+		svc = auth.NewService(repo, tokenSvc, nil, gv)
+	default:
+		svc = auth.NewService(repo, tokenSvc, nil, nil)
 	}
 	handler := auth.NewHandler(svc)
 
@@ -154,10 +241,18 @@ func TestRefreshRotatesTokenAndRejectsReuse(t *testing.T) {
 		t.Fatalf("got status %d, want 200 (body: %s)", rec.Code, rec.Body.String())
 	}
 
-	var resp auth.LoginResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+	var envelope struct {
+		Success bool               `json:"success"`
+		Message string             `json:"message"`
+		Data    auth.LoginResponse `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
 		t.Fatalf("decode response failed: %v", err)
 	}
+	if !envelope.Success || envelope.Message != "token refreshed" {
+		t.Fatalf("unexpected envelope: %+v", envelope)
+	}
+	resp := envelope.Data
 	if resp.TokenType != "Bearer" || resp.ExpiresIn != 900 {
 		t.Fatalf("unexpected token metadata: %+v", resp)
 	}
@@ -240,6 +335,13 @@ func TestLogoutRevokesAndIsIdempotent(t *testing.T) {
 	rec := postJSON(mux, "/api/v1/auth/logout", `{"refresh_token":"`+refreshToken+`"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("got status %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	var logoutResp response.Response
+	if err := json.Unmarshal(rec.Body.Bytes(), &logoutResp); err != nil {
+		t.Fatalf("decode logout response failed: %v", err)
+	}
+	if !logoutResp.Success || logoutResp.Message != "logged out" || logoutResp.Data != nil {
+		t.Fatalf("unexpected logout response: %+v", logoutResp)
 	}
 	if !repo.sessions[tokenSvc.HashRefreshToken(refreshToken)].revoked {
 		t.Fatalf("expected session to be revoked")
@@ -346,5 +448,128 @@ func TestLogoutBlacklistsAccessTokenWithRemainingTTL(t *testing.T) {
 
 	if recErr.Code != http.StatusInternalServerError {
 		t.Fatalf("logout with redis error got %d, want 500", recErr.Code)
+	}
+}
+
+func TestGoogleLoginCreatesAndLinksUsers(t *testing.T) {
+	repo := newFakeAuthRepo()
+	repo.users["existing-1"] = &auth.User{
+		ID:       "existing-1",
+		Email:    "existing@example.com",
+		IsActive: true,
+	}
+	repo.users["inactive-1"] = &auth.User{
+		ID:       "inactive-1",
+		Email:    "inactive@example.com",
+		IsActive: false,
+	}
+
+	gv := &fakeGoogleVerifier{
+		identities: map[string]*google.Identity{
+			"new-user-token": {
+				Subject:       "sub-new",
+				Email:         "new@example.com",
+				EmailVerified: true,
+				FullName:      "New User",
+			},
+			"link-user-token": {
+				Subject:       "sub-link",
+				Email:         "existing@example.com",
+				EmailVerified: true,
+				FullName:      "Existing User",
+			},
+			"inactive-user-token": {
+				Subject:       "sub-inactive",
+				Email:         "inactive@example.com",
+				EmailVerified: true,
+			},
+		},
+	}
+
+	mux, tokenSvc := setupAuthRouterWithGoogle(t, repo, nil, gv)
+
+	// 1. New user creates user + identity + refresh session and returns LoginResponse envelope.
+	rec := postJSON(mux, "/api/v1/auth/google", `{"id_token":"new-user-token"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("new user got status %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	var envelope struct {
+		Success bool               `json:"success"`
+		Message string             `json:"message"`
+		Data    auth.LoginResponse `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("decode response failed: %v", err)
+	}
+	if !envelope.Success || envelope.Message != "login successful" {
+		t.Fatalf("unexpected envelope: %+v", envelope)
+	}
+	if envelope.Data.TokenType != "Bearer" || envelope.Data.RefreshToken == "" {
+		t.Fatalf("unexpected token payload: %+v", envelope.Data)
+	}
+	gotUserID, err := tokenSvc.ValidateAccessToken(envelope.Data.AccessToken)
+	if err != nil || gotUserID != "google-user-sub-new" {
+		t.Fatalf("ValidateAccessToken got (%q, %v), want (google-user-sub-new, nil)", gotUserID, err)
+	}
+
+	// 2. Existing user with same verified email gets auto-linked.
+	linkRec := postJSON(mux, "/api/v1/auth/google", `{"id_token":"link-user-token"}`)
+	if linkRec.Code != http.StatusOK {
+		t.Fatalf("auto-link got status %d, want 200 (body: %s)", linkRec.Code, linkRec.Body.String())
+	}
+	if repo.identities["sub-link"] != "existing-1" {
+		t.Fatalf("expected google sub-link to link to existing-1, got %q", repo.identities["sub-link"])
+	}
+	if repo.users["existing-1"].EmailVerifiedAt == nil {
+		t.Fatalf("expected existing user email_verified_at to be set")
+	}
+
+	// 3. Inactive existing user is rejected with 403 and not linked.
+	inactiveRec := postJSON(mux, "/api/v1/auth/google", `{"id_token":"inactive-user-token"}`)
+	if inactiveRec.Code != http.StatusForbidden {
+		t.Fatalf("inactive user got status %d, want 403", inactiveRec.Code)
+	}
+	if _, linked := repo.identities["sub-inactive"]; linked {
+		t.Fatalf("expected inactive user not to be linked")
+	}
+}
+
+func TestGoogleLoginErrorCases(t *testing.T) {
+	repo := newFakeAuthRepo()
+	gv := &fakeGoogleVerifier{identities: map[string]*google.Identity{}}
+	mux, _ := setupAuthRouterWithGoogle(t, repo, nil, gv)
+
+	tests := []struct {
+		name       string
+		body       string
+		verifyErr  error
+		googleErr  error
+		wantStatus int
+	}{
+		{name: "missing field", body: `{}`, wantStatus: http.StatusBadRequest},
+		{name: "blank token", body: `{"id_token":"  "}`, wantStatus: http.StatusBadRequest},
+		{name: "unknown field", body: `{"id_token":"x","extra":1}`, wantStatus: http.StatusBadRequest},
+		{name: "invalid google token", body: `{"id_token":"bad"}`, wantStatus: http.StatusUnauthorized},
+		{name: "unverified email", body: `{"id_token":"unverified"}`, verifyErr: google.ErrEmailNotVerified, wantStatus: http.StatusForbidden},
+		{name: "identity conflict", body: `{"id_token":"valid"}`, googleErr: auth.ErrGoogleIdentityConflict, wantStatus: http.StatusConflict},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			gv.err = tc.verifyErr
+			repo.googleErr = tc.googleErr
+			if tc.googleErr != nil {
+				gv.identities["valid"] = &google.Identity{
+					Subject:       "sub-conflict",
+					Email:         "c@example.com",
+					EmailVerified: true,
+				}
+			}
+
+			rec := postJSON(mux, "/api/v1/auth/google", tc.body)
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("got status %d, want %d (body: %s)", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+		})
 	}
 }

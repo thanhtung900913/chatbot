@@ -13,6 +13,7 @@ import (
 
 	"go-project/internal/middleware"
 	"go-project/internal/modules/user"
+	"go-project/internal/platform/response"
 	"go-project/pkg/jwt"
 )
 
@@ -149,20 +150,28 @@ func TestGetMe(t *testing.T) {
 			}
 
 			if tc.wantError != "" {
-				var body map[string]string
+				var body response.Response
 				if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 					t.Fatalf("decode error body failed: %v", err)
 				}
-				if body["error"] != tc.wantError {
-					t.Fatalf("got error %q, want %q", body["error"], tc.wantError)
+				if body.Success || body.Message != tc.wantError || body.Data != nil {
+					t.Fatalf("got envelope %+v, want success=false message=%q data=nil", body, tc.wantError)
 				}
 				return
 			}
 
-			var resp user.UserResponse
-			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			var envelope struct {
+				Success bool              `json:"success"`
+				Message string            `json:"message"`
+				Data    user.UserResponse `json:"data"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
 				t.Fatalf("decode user response failed: %v", err)
 			}
+			if !envelope.Success {
+				t.Fatalf("expected success=true, got %+v", envelope)
+			}
+			resp := envelope.Data
 			if resp.User.Email != tc.wantEmail {
 				t.Fatalf("got email %q, want %q", resp.User.Email, tc.wantEmail)
 			}
@@ -303,20 +312,28 @@ func TestUpdateProfile(t *testing.T) {
 			}
 
 			if tc.wantError != "" {
-				var body map[string]string
+				var body response.Response
 				if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 					t.Fatalf("decode error body failed: %v", err)
 				}
-				if body["error"] != tc.wantError {
-					t.Fatalf("got error %q, want %q", body["error"], tc.wantError)
+				if body.Success || body.Message != tc.wantError || body.Data != nil {
+					t.Fatalf("got envelope %+v, want success=false message=%q data=nil", body, tc.wantError)
 				}
 				return
 			}
 
-			var resp user.UserResponse
-			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			var envelope struct {
+				Success bool              `json:"success"`
+				Message string            `json:"message"`
+				Data    user.UserResponse `json:"data"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &envelope); err != nil {
 				t.Fatalf("decode user response failed: %v", err)
 			}
+			if !envelope.Success {
+				t.Fatalf("expected success=true, got %+v", envelope)
+			}
+			resp := envelope.Data
 			if resp.User.FullName == nil || *resp.User.FullName != tc.wantFullName {
 				t.Fatalf("got full_name %v, want %q", resp.User.FullName, tc.wantFullName)
 			}

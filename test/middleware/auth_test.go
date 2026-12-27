@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go-project/internal/middleware"
+	"go-project/internal/platform/response"
 	"go-project/pkg/jwt"
 )
 
@@ -125,12 +126,12 @@ func TestRequireAuthRejectsInvalidHeaders(t *testing.T) {
 				t.Fatalf("got Content-Type %q, want application/json", rec.Header().Get("Content-Type"))
 			}
 
-			var body map[string]string
+			var body response.Response
 			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 				t.Fatalf("expected JSON error body, got %q: %v", rec.Body.String(), err)
 			}
-			if body["error"] != "unauthorized" {
-				t.Fatalf("got error %q, want %q", body["error"], "unauthorized")
+			if body.Success || body.Message != "unauthorized" || body.Data != nil {
+				t.Fatalf("got envelope %+v, want success=false message=%q data=nil", body, "unauthorized")
 			}
 		})
 	}
