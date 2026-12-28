@@ -1,0 +1,26 @@
+_format_version: "3.0"
+
+services:
+  - name: auth-service
+    url: ${AUTH_SERVICE_URL}
+    routes:
+      - name: auth-route
+        paths: [/api/auth]          # công khai, không cần JWT
+
+  - name: chat-service
+    url: ${CHAT_SERVICE_URL}
+    routes:
+      - name: chat-route
+        paths: [/api/chat]
+    plugins:
+      - name: jwt                   # chỉ bảo vệ service này
+        config:
+          claims_to_verify: [exp]
+          run_on_preflight: false
+
+consumers:
+  - username: ${JWT_CONSUMER_USERNAME}
+    jwt_secrets:
+      - key: ${JWT_KEY}
+        secret: ${JWT_SECRET}
+        algorithm: HS256

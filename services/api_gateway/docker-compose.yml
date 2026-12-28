@@ -1,0 +1,33 @@
+services:
+  kong:
+    image: kong:3.9
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /tmp/kong.yml
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_ADMIN_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_LISTEN: 0.0.0.0:8001
+    volumes:
+      - ./kong.yml:/kong/kong.yml.template:ro
+      - ./entrypoint.sh:/kong/entrypoint.sh:ro
+    entrypoint: ["/bin/sh", "/kong/entrypoint.sh"]
+    ports:
+      - "8000:8000"             # Proxy HTTP
+      - "8443:8443"             # Proxy HTTPS
+      - "127.0.0.1:8001:8001"   # Admin API, chỉ mở cho máy host
+    healthcheck:
+      test: ["CMD", "kong", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Service giả lập, thay bằng service thật của bạn
+  auth-service:
+    image: traefik/whoami
+  chat-service:
+    image: traefik/whoami
