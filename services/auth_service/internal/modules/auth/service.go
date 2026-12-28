@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"go-project/internal/platform/google"
-	"go-project/internal/platform/password"
-	"go-project/pkg/jwt"
+	"auth_service/internal/platform/google"
+	"auth_service/internal/platform/password"
+	"auth_service/pkg/jwt"
 )
 
 type authRepository interface {

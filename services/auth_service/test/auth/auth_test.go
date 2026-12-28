@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"go-project/internal/modules/auth"
-	"go-project/internal/platform/google"
-	"go-project/internal/platform/response"
-	"go-project/pkg/jwt"
+	"auth_service/internal/modules/auth"
+	"auth_service/internal/platform/google"
+	"auth_service/internal/platform/response"
+	"auth_service/pkg/jwt"
 )
 
 type fakeSession struct {

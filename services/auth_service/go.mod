@@ -1,4 +1,4 @@
-module go-project
+module auth_service
 
 go 1.27.5
 

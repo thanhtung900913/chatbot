@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"go-project/internal/middleware"
-	"go-project/internal/modules/user"
-	"go-project/internal/platform/response"
-	"go-project/pkg/jwt"
+	"auth_service/internal/middleware"
+	"auth_service/internal/modules/user"
+	"auth_service/internal/platform/response"
+	"auth_service/pkg/jwt"
 )
 
 type fakeUserRepo struct {

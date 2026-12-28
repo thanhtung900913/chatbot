@@ -3,7 +3,7 @@ package user
 import (
 	"net/http"
 
-	"go-project/internal/middleware"
+	"auth_service/internal/middleware"
 )
 
 func RegisterRoutes(

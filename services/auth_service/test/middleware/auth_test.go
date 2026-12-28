@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"go-project/internal/middleware"
-	"go-project/internal/platform/response"
-	"go-project/pkg/jwt"
+	"auth_service/internal/middleware"
+	"auth_service/internal/platform/response"
+	"auth_service/pkg/jwt"
 )
 
 type fakeBlacklist struct {

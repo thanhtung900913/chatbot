@@ -7,7 +7,7 @@ import (
 
 	jwtlib "github.com/golang-jwt/jwt/v5"
 
-	"go-project/pkg/jwt"
+	"auth_service/pkg/jwt"
 )
 
 const (

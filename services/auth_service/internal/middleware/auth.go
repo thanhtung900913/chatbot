@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"strings"
 
-	"go-project/internal/platform/response"
-	"go-project/pkg/jwt"
+	"auth_service/internal/platform/response"
+	"auth_service/pkg/jwt"
 )
 
 type contextKey string

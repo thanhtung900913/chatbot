@@ -8,7 +8,7 @@ import (
 
 	"github.com/joho/godotenv"
 
-	"go-project/pkg/jwt"
+	"auth_service/pkg/jwt"
 )
 
 type Config struct {

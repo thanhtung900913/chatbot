@@ -11,13 +11,13 @@ import (
 	"syscall"
 	"time"
 
-	"go-project/internal/app"
-	"go-project/internal/config"
-	"go-project/internal/infrastructure/cache"
-	"go-project/internal/infrastructure/database"
-	"go-project/internal/platform/google"
-	"go-project/internal/server"
-	"go-project/pkg/jwt"
+	"auth_service/internal/app"
+	"auth_service/internal/config"
+	"auth_service/internal/infrastructure/cache"
+	"auth_service/internal/infrastructure/database"
+	"auth_service/internal/platform/google"
+	"auth_service/internal/server"
+	"auth_service/pkg/jwt"
 )
 
 func main() {

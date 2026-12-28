@@ -3,9 +3,9 @@ package server
 import (
 	"net/http"
 
-	"go-project/internal/app"
-	"go-project/internal/modules/auth"
-	"go-project/internal/modules/user"
+	"auth_service/internal/app"
+	"auth_service/internal/modules/auth"
+	"auth_service/internal/modules/user"
 )
 
 func NewRouter(application *app.App) http.Handler {

@@ -6,8 +6,8 @@ import (
 	"io"
 	"net/http"
 
-	"go-project/internal/middleware"
-	"go-project/internal/platform/response"
+	"auth_service/internal/middleware"
+	"auth_service/internal/platform/response"
 )
 
 const maxAuthBodyBytes = 1 << 20 // 1 MiB

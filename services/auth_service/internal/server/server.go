@@ -4,7 +4,7 @@ import (
     "net/http"
     "time"
 
-    "go-project/internal/app"
+    "auth_service/internal/app"
 )
 
 func New(application *app.App, port string) *http.Server {

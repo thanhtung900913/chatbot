@@ -3,13 +3,13 @@ package app
 import (
 	"errors"
 
-	"go-project/internal/infrastructure/cache"
-	"go-project/internal/infrastructure/database"
-	"go-project/internal/middleware"
-	"go-project/internal/modules/auth"
-	"go-project/internal/modules/user"
-	"go-project/internal/platform/google"
-	"go-project/pkg/jwt"
+	"auth_service/internal/infrastructure/cache"
+	"auth_service/internal/infrastructure/database"
+	"auth_service/internal/middleware"
+	"auth_service/internal/modules/auth"
+	"auth_service/internal/modules/user"
+	"auth_service/internal/platform/google"
+	"auth_service/pkg/jwt"
 )
 
 type App struct {
