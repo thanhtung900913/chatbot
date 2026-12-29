@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+.git
+.gitignore
+.vscode
+.idea
+tests/
+*.md
+*.exe
+*.test
+*.out
+Dockerfile
+.dockerignore
